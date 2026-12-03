@@ -58,6 +58,33 @@ GitHub runs post steps in the reverse order of the steps. As the first step,
 this action's post step runs last, so no other step changes the disk after the
 request.
 
+## What the base image keeps
+
+Trunk Runners saves the whole disk of the job, with these changes:
+
+- **The checkout stays.** The repositories that the job checked out stay in
+  the work folder (`/home/runner/work`, or `/opt/actions-runner/_work`), with
+  their build output. A later job on the base image that uses
+  `actions/checkout` finds the clone and fetches only the new commits. With the
+  default `clean: true`, `actions/checkout` first deletes the files that git
+  does not track. Set `clean: false` to keep the build output too.
+- Trunk Runners removes its own credentials, the runner's state, and the
+  runner's temporary folders (`_temp`, `_actions`).
+- In each kept clone, Trunk Runners removes the job token that
+  `actions/checkout` can keep in the git config. It removes the whole clone
+  when the git config has a token in an `https` URL (for example
+  `https://x-access-token:<token>@github.com/...`), or when it cannot clean the
+  git config.
+- Trunk Runners gives each file in the work folder to the runner user. Thus a
+  file that a step wrote as root (for example a Docker container with the
+  workspace mounted) does not stop `actions/checkout` in a later job.
+
+To save a base image with no checkout, delete it in the last step of the job:
+
+```yaml
+      - run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+```
+
 ## Inputs
 
 | Input | Required | Default | Description |
@@ -70,8 +97,16 @@ request.
 
 - **Do not write a secret to the disk.** Every job that boots the base image
   can read it. Keep credentials in step environment variables or in memory
-  (`/dev/shm`). Trunk Runners removes the checkout and its own credentials
-  before it saves the disk.
+  (`/dev/shm`). Trunk Runners removes only its own credentials and the job
+  token of `actions/checkout`. It does not remove the checkout, so a secret
+  file in the checkout (for example a `.env`) stays in the base image. Delete
+  such a file in a step before the job ends.
+- **Each repository of your organization can boot the base image.** A job of
+  any repository in the organization that names the base image boots it, and
+  can read the source of the repositories that the capture job checked out. To
+  keep repositories apart, save a separate base image for each one, or delete
+  the checkout in the last step (see
+  [What the base image keeps](#what-the-base-image-keeps)).
 - **Run on the host.** The action does not work in a `container:` job: the
   request file must be on the runner host.
 - **This action or `snapshot:`, not both.** Where your organization can use
